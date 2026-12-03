@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DSP Image Studio - Trình Chỉnh Sửa & Xử Lý Ảnh Kỹ Thuật Số</title>
-  <link rel="stylesheet" href="/static/style.css?v=4" />
+  <link rel="stylesheet" href="/static/style.css?v=8" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -31,11 +31,19 @@
       <div class="dropdown">
         <button class="btn btn-secondary" id="sampleBtn">🖼️ Ảnh mẫu ▾</button>
         <div class="dropdown-menu" id="sampleMenu">
-          <a href="#" data-sample="/static/samples/sample_geometric.png">🎨 1. Đồ họa & Màu sắc</a>
-          <a href="#" data-sample="/static/samples/sample_document.png">📄 2. Tài liệu nghiêng (Auto-rotate)</a>
-          <a href="#" data-sample="/static/samples/sample_objects.png">🎯 3. Phân đoạn vật thể (Segmentation)</a>
-          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-roi.png">Xu lớn–nhỏ đặt rời</a>
-          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-cham.png">Xu lớn–nhỏ chạm mép</a>
+          <div class="dropdown-section-label">Bài toán Đồng xu (Tách, Đếm & Phân loại)</div>
+          <a href="#" data-sample="/static/samples/phan-loai/xu-vnd-hon-hop.png" data-coin-mode="denomination" data-coin-currency="VND">🪙 Xu VNĐ hỗn hợp (Tách chạm + Tính tiền)</a>
+          <a href="#" data-sample="/static/samples/phan-loai/xu-da-co-da-mau-cham.png" data-coin-mode="auto_combined">🪙 Xu đa cỡ & đa kim loại chạm mép</a>
+          <a href="#" data-sample="/static/samples/coins/xu-cham-mep-bong-do.png" data-coin-mode="auto_combined">🌑 24 Xu chạm mép + bóng đổ nặng</a>
+          <a href="#" data-sample="/static/samples/coins/xu-cham-mep.jpg" data-coin-mode="auto_combined">🔗 24 Xu đồng chạm mép nhau</a>
+          <a href="#" data-sample="/static/samples/coins/xu-roi-bong-do.png" data-coin-mode="auto_size">🌓 24 Xu cổ đặt rời có bóng đổ</a>
+          <a href="#" data-sample="/static/samples/coins/xu-roi.png" data-coin-mode="auto_size">⚪ 24 Xu cổ đa kích cỡ đặt rời</a>
+          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-cham.png" data-coin-mode="auto_size">📏 Xu lớn–nhỏ chạm mép (7 xu)</a>
+          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-roi.png" data-coin-mode="auto_size">📏 Xu lớn–nhỏ đặt rời (7 xu)</a>
+          <div class="dropdown-section-label">Mẫu Xử lý ảnh tổng quát</div>
+          <a href="#" data-sample="/static/samples/sample_geometric.png">🎨 Đồ họa & Màu sắc</a>
+          <a href="#" data-sample="/static/samples/sample_document.png">📄 Tài liệu nghiêng (Auto-rotate)</a>
+          <a href="#" data-sample="/static/samples/sample_objects.png">🎯 Phân đoạn vật thể (Segmentation)</a>
         </div>
       </div>
 
@@ -159,9 +167,10 @@
       <!-- TAB BUTTONS -->
       <nav class="tool-tabs">
         <button class="tool-tab active" data-tab="enhance">🌟 Tăng cường</button>
-        <button class="tool-tab" data-tab="filter">🎨 Bộ lọc & FFT</button>
+        <button class="tool-tab" data-tab="filter">🎨 Bộ lọc</button>
         <button class="tool-tab" data-tab="transform">✂️ Hình học</button>
         <button class="tool-tab" data-tab="segment">🎯 Phân đoạn</button>
+        <button class="tool-tab" data-tab="coins">🪙 Đồng xu</button>
       </nav>
 
       <!-- ================= TAB 1: TĂNG CƯỜNG CHẤT LƯỢNG ================= -->
@@ -548,7 +557,197 @@
         </div>
 
         <div class="panel-footer">
+          <button id="btnJumpCoins" class="btn btn-secondary" title="Mở công cụ chuyên sâu để tách, đếm và phân loại đồng xu">🪙 Phân loại Xu →</button>
           <button id="btnRunSegment" class="btn btn-primary">Thực hiện Phân Đoạn</button>
+        </div>
+      </section>
+
+      <!-- ================= TAB 5: TÁCH, ĐẾM & PHÂN LOẠI ĐỒNG XU ================= -->
+      <section class="tool-panel" id="tab-coins">
+        <div class="panel-scroll">
+
+          <!-- 1. THUẬT TOÁN TÁCH XU -->
+          <div class="group-title">1. Thuật toán Tách Đồng Xu (DSP Pipeline)</div>
+          <select id="coinSegMethod" class="form-select">
+            <option value="hough_watershed">Hough đa tỉ lệ + Distance + Watershed (Kháng bóng đổ & chạm mép)</option>
+            <option value="dist_watershed">Khử nền + Otsu + Distance Transform + Watershed (Kinh điển)</option>
+            <option value="otsu_simple">Lọc trung vị + Ngưỡng Otsu + Hình thái học (Xu rời nền trơn)</option>
+          </select>
+
+          <details class="coin-adv-details">
+            <summary>⚙️ Tinh chỉnh tham số tách & lọc hình học</summary>
+            <div class="coin-adv-body">
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Diện tích tối thiểu</span><b id="v-coin-minarea">100 px²</b></div>
+                <input type="range" id="coin-minarea" min="30" max="3000" step="10" value="100" />
+              </label>
+
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Độ tròn tối thiểu (4πA/P²)</span><b id="v-coin-mincirc">0.78</b></div>
+                <input type="range" id="coin-mincirc" min="0.50" max="0.90" step="0.02" value="0.78" />
+              </label>
+
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Tỉ lệ lõi hạt giống Watershed</span><b id="v-coin-peak">0.45</b></div>
+                <input type="range" id="coin-peak" min="0.30" max="0.70" step="0.05" value="0.45" />
+              </label>
+
+              <label class="checkbox-label">
+                <input type="checkbox" id="coin-remove-bg" />
+                <span>Hiển thị ảnh xóa phông PNG trong suốt trên khung chính</span>
+              </label>
+            </div>
+          </details>
+
+          <!-- 2. TIÊU CHÍ PHÂN LOẠI -->
+          <div class="group-title">2. Tiêu chí Phân loại Đồng Xu</div>
+          <select id="coinClassifyMode" class="form-select">
+            <option value="auto_combined">Tự động: Kích thước + Màu sắc kim loại (Khuyên dùng)</option>
+            <option value="denomination">Quy đổi Mệnh giá & Tính Tổng tiền (VNĐ / USD / EUR / Tùy chỉnh)</option>
+            <option value="auto_size">Tự động: Chỉ phân nhóm theo Kích thước (Nhỏ / Vừa / Lớn)</option>
+            <option value="auto_material">Tự động: Chỉ phân nhóm theo Chất liệu kim loại (Bạc / Vàng / Đồng)</option>
+          </select>
+
+          <!-- TÙY CHỌN CHO PHÂN CỤM KÍCH THƯỚC TỰ ĐỘNG -->
+          <div id="coinAutoClusterBox" class="coin-subbox">
+            <label class="ctrl-row">
+              <div class="ctrl-header"><span>Dung sai gom nhóm đường kính</span><b id="v-coin-tol">10%</b></div>
+              <input type="range" id="coin-tol" min="4" max="25" step="1" value="10" />
+            </label>
+            <div class="ctrl-row-flex" style="align-items:center; margin-bottom:0;">
+              <span style="font-size:12px; color:var(--text-muted); flex:1;">Số cụm kích thước (K-Means 1D):</span>
+              <select id="coinNumClusters" class="form-select" style="width:155px; padding:5px 8px; font-size:12px;">
+                <option value="0">Tự động phát hiện</option>
+                <option value="1">1 nhóm (Đồng nhất)</option>
+                <option value="2">2 nhóm (Nhỏ / Lớn)</option>
+                <option value="3">3 nhóm (Nhỏ / Vừa / Lớn)</option>
+                <option value="4">4 nhóm</option>
+                <option value="5">5 nhóm</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- TÙY CHỌN CHO QUY ĐỔI MỆNH GIÁ & TÍNH TIỀN -->
+          <div id="coinDenomBox" class="coin-subbox" style="display:none;">
+            <label class="ctrl-row" style="margin-bottom:8px;">
+              <div class="ctrl-header"><span>Bộ danh mục tiền xu</span></div>
+              <select id="coinCurrencyPreset" class="form-select">
+                <option value="VND">🇻🇳 Tiền xu Việt Nam (200đ, 500đ, 1.000đ, 2.000đ, 5.000đ)</option>
+                <option value="USD">🇺🇸 Tiền xu Hoa Kỳ (1¢, 5¢, 10¢, 25¢)</option>
+                <option value="EUR">🇪🇺 Tiền xu Châu Âu (1c – 50c, €1, €2)</option>
+                <option value="CUSTOM">✏️ Bảng mệnh giá tùy chỉnh (Tự nhập)</option>
+              </select>
+            </label>
+
+            <!-- BẢNG TÙY CHỈNH MỆNH GIÁ -->
+            <div id="customCatalogEditor" style="display:none;">
+              <div class="custom-cat-toolbar">
+                <span>Tên loại, Giá trị, Đường kính (mm), Màu:</span>
+                <button type="button" id="btnAddCustomDenom" class="btn btn-secondary btn-chip">+ Thêm loại</button>
+              </div>
+              <div id="customCatalogRows" class="custom-cat-rows"></div>
+            </div>
+          </div>
+
+          <!-- 3. HIỆU CHUẨN KÍCH THƯỚC THỰC TẾ (MM/PX) -->
+          <div class="group-title">3. Hiệu chuẩn Tỉ lệ Thực tế (mm / px)</div>
+          <select id="coinScaleMode" class="form-select" style="font-size:12px;">
+            <option value="auto">✨ Tự động khớp tỉ lệ tối ưu (Không cần đo thủ công)</option>
+            <option value="reference">🎯 Chọn 1 Đồng chuẩn trong ảnh để quy đổi mm</option>
+            <option value="manual">📏 Nhập trực tiếp hệ số mm/px</option>
+          </select>
+
+          <div id="coinRefScaleBox" class="coin-subbox" style="display:none;">
+            <div class="crop-inputs-grid" style="margin:0;">
+              <label>
+                <span>Chọn đồng xu chuẩn</span>
+                <select id="coinRefSelect" class="form-select" style="padding:5px 6px; font-size:12px; margin-top:2px;">
+                  <option value="0">-- Phân tích trước --</option>
+                </select>
+              </label>
+              <label>
+                <span>Đường kính thật (mm)</span>
+                <input type="number" id="coinRefMm" min="1" max="100" step="0.05" value="25.5" class="input-num" />
+              </label>
+            </div>
+            <div id="coinQuickRefChips" class="color-preset-row" style="margin-top:6px; margin-bottom:0;">
+              <button type="button" class="btn btn-secondary btn-chip" data-refmm="19.0">1.000đ (19mm)</button>
+              <button type="button" class="btn btn-secondary btn-chip" data-refmm="20.0">200đ (20mm)</button>
+              <button type="button" class="btn btn-secondary btn-chip" data-refmm="22.0">500đ (22mm)</button>
+              <button type="button" class="btn btn-secondary btn-chip" data-refmm="23.5">2.000đ (23.5mm)</button>
+              <button type="button" class="btn btn-secondary btn-chip" data-refmm="25.5">5.000đ (25.5mm)</button>
+            </div>
+          </div>
+
+          <div id="coinManualScaleBox" class="coin-subbox" style="display:none;">
+            <label style="font-size:11px; color:var(--text-muted); display:block;">
+              Hệ số quy đổi (mm trên mỗi pixel ảnh gốc):
+              <input type="number" id="coinManualMmPx" min="0.001" max="10" step="0.001" value="0.3125" class="input-num" />
+            </label>
+          </div>
+
+          <!-- 4. KẾT QUẢ THỐNG KÊ & PHÂN LOẠI -->
+          <div id="coinResultsSection" style="display:none;">
+            <div class="group-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>📊 Tổng hợp Đếm & Phân loại</span>
+              <button type="button" id="btnExportCoinsZip" class="btn btn-accent btn-chip" title="Tải trọn bộ ảnh kết quả, báo cáo CSV Excel và thư mục PNG từng loại xu">📦 Xuất ZIP & CSV</button>
+            </div>
+
+            <!-- KPI CARDS -->
+            <div class="coin-kpi-grid">
+              <div class="coin-kpi-card">
+                <span class="kpi-label">Tổng số xu</span>
+                <strong class="kpi-value" id="kpiTotalCoins">0</strong>
+              </div>
+              <div class="coin-kpi-card">
+                <span class="kpi-label">Số phân nhóm</span>
+                <strong class="kpi-value" id="kpiTotalClasses">0</strong>
+              </div>
+              <div class="coin-kpi-card coin-kpi-money" id="kpiMoneyCard" style="display:none;">
+                <span class="kpi-label">Tổng giá trị</span>
+                <strong class="kpi-value kpi-gold" id="kpiTotalMoney">0 ₫</strong>
+              </div>
+            </div>
+
+            <div id="coinScaleInfo" class="coin-scale-badge"></div>
+            <div id="coinCalibWarning" class="coin-warning-box" style="display:none;"></div>
+
+            <!-- BẢNG PHÂN LOẠI CHI TIẾT -->
+            <div class="coin-class-list" id="coinClassList"></div>
+
+            <!-- CÁC BƯỚC XỬ LÝ ẢNH TRUNG GIAN -->
+            <div class="group-title">🔬 Các bước xử lý DSP (Nhấn ảnh để xem lớn)</div>
+            <div class="seg-dual-preview coin-steps-grid">
+              <div class="seg-box coin-step-card" data-step="preprocessed">
+                <h4>1. Tiền xử lý / CLAHE</h4>
+                <img id="coinStepPreImg" alt="Preprocessed" />
+              </div>
+              <div class="seg-box coin-step-card" data-step="foreground">
+                <h4>2. Mặt nạ tiền cảnh</h4>
+                <img id="coinStepFgImg" alt="Foreground Mask" />
+              </div>
+              <div class="seg-box coin-step-card" data-step="distance_map">
+                <h4>3. Distance & Hạt giống</h4>
+                <img id="coinStepDistImg" alt="Distance Transform Heatmap" />
+              </div>
+              <div class="seg-box coin-step-card active-step" data-step="annotated">
+                <h4>4. Tách & Phân loại</h4>
+                <img id="coinStepAnnImg" alt="Annotated Classification" />
+              </div>
+            </div>
+
+            <!-- DANH SÁCH TỪNG ĐỒNG XU -->
+            <div class="objects-header" style="display:flex; justify-content:space-between; align-items:center;">
+              <h4 id="coinGalleryTitle">Chi tiết từng đồng xu</h4>
+              <button type="button" id="btnClearClassFilter" class="btn btn-secondary btn-chip" style="display:none;">Hiện tất cả</button>
+            </div>
+            <div id="coinGalleryGrid" class="coin-cards-grid"></div>
+          </div>
+
+        </div>
+
+        <div class="panel-footer">
+          <button id="btnRunCoinAnalyze" class="btn btn-primary" style="width:100%;">🪙 Thực hiện Tách, Đếm & Phân loại Xu</button>
         </div>
       </section>
 
@@ -556,6 +755,6 @@
 
   </div>
 
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

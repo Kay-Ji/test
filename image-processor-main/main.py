@@ -2,13 +2,22 @@ import io
 import os
 import base64
 import zipfile
-from coin_segmentation import coin_markers, split_touching
+from coin_segmentation import coin_markers, split_touching, segment_coins_pipeline
+from coin_classifier import (
+    CURRENCY_CATALOGS,
+    classify_and_annotate_coins,
+    build_coins_zip_archive,
+)
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 
 app = FastAPI(title="Image Processing & DSP Web App")
 
@@ -19,9 +28,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-os.makedirs("static", exist_ok=True)
-os.makedirs("templates", exist_ok=True)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+os.makedirs(TEMPLATES_DIR, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 MAX_DIM = 3000  # Giới hạn kích thước ảnh tối đa để đảm bảo hiệu năng
 
@@ -690,16 +699,166 @@ async def segment_image(
 
 
 # ==============================================================================
+# BÀI TOÁN TÁCH, ĐẾM VÀ PHÂN LOẠI ĐỒNG XU (COIN SEGMENTATION & CLASSIFICATION)
+# ==============================================================================
+@app.get("/api/coins/catalogs")
+async def get_coin_catalogs():
+    """Trả về danh sách bộ tiền xu chuẩn (VNĐ, USD, EUR) để hiển thị và tùy biến."""
+    return CURRENCY_CATALOGS
+
+
+@app.post("/api/coins/analyze")
+async def analyze_coins(
+    file: UploadFile = File(...),
+    seg_method: str = Form("hough_watershed"),    # hough_watershed, dist_watershed, otsu_simple
+    classify_mode: str = Form("auto_combined"),   # auto_combined, denomination, auto_size, auto_material
+    currency_preset: str = Form("VND"),           # VND, USD, EUR, CUSTOM
+    custom_catalog: str = Form(""),               # JSON danh mục tùy chỉnh
+    scale_mode: str = Form("auto"),               # auto, reference, manual
+    ref_coin_id: int = Form(0),
+    ref_diameter_mm: float = Form(0.0),
+    manual_mm_per_px: float = Form(0.0),
+    size_tolerance: float = Form(0.10),           # Dung sai kích thước (0.04 -> 0.30)
+    num_clusters: int = Form(0),                  # 0 = tự động, >0 = K-Means 1D
+    morph_ksize: int = Form(3),
+    min_area: int = Form(100),
+    min_circularity: float = Form(0.78),
+    peak_ratio: float = Form(0.45),
+    remove_bg: int = Form(0),
+):
+    """Tách đồng xu rời/chạm mép, đo kích thước dưới pixel, phân tích kim loại và phân loại."""
+    source = decode_image(await file.read())
+    img = maybe_downscale(source)
+    source_scale = source.shape[1] / img.shape[1]
+
+    seg = segment_coins_pipeline(
+        img,
+        method=seg_method,
+        morph_ksize=morph_ksize,
+        min_area=min_area,
+        min_circularity=min_circularity,
+        peak_ratio=peak_ratio,
+    )
+
+    cls_res = classify_and_annotate_coins(
+        img,
+        seg,
+        source_scale=source_scale,
+        classify_mode=classify_mode,
+        currency_preset=currency_preset,
+        custom_catalog_json=custom_catalog,
+        scale_mode=scale_mode,
+        ref_coin_id=ref_coin_id,
+        ref_diameter_mm=ref_diameter_mm,
+        manual_mm_per_px=manual_mm_per_px,
+        size_tolerance=size_tolerance,
+        num_clusters=num_clusters,
+    )
+
+    # Tạo ảnh xóa phông PNG toàn cục từ các vùng đồng xu hợp lệ
+    clean_mask = np.zeros(img.shape[:2], dtype=np.uint8)
+    for cand in seg["candidates"]:
+        cv2.drawContours(clean_mask, [cand["contour"]], -1, 255, -1)
+    b_ch, g_ch, r_ch = cv2.split(img)
+    transparent_b64 = to_base64(cv2.merge([b_ch, g_ch, r_ch, clean_mask]))
+
+    annotated_img = cls_res["annotated"]
+    public_coins = [
+        {k: v for k, v in coin.items() if not k.startswith("_")}
+        for coin in cls_res["coins"]
+    ]
+
+    return {
+        "count": cls_res["summary"]["total_coins"],
+        "summary": cls_res["summary"],
+        "classes": cls_res["classes"],
+        "coins": public_coins,
+        "steps": {
+            "preprocessed": to_base64(seg["preprocessed"]),
+            "foreground": to_base64(seg["foreground"]),
+            "distance_map": to_base64(seg["distance_heatmap"]),
+            "separated_mask": to_base64(seg["separated"]),
+            "annotated": to_base64(annotated_img),
+            "transparent": transparent_b64,
+        },
+        "histogram": compute_histogram(annotated_img),
+    }
+
+
+@app.post("/api/coins/export-zip")
+async def export_coins_zip(
+    file: UploadFile = File(...),
+    seg_method: str = Form("hough_watershed"),
+    classify_mode: str = Form("auto_combined"),
+    currency_preset: str = Form("VND"),
+    custom_catalog: str = Form(""),
+    scale_mode: str = Form("auto"),
+    ref_coin_id: int = Form(0),
+    ref_diameter_mm: float = Form(0.0),
+    manual_mm_per_px: float = Form(0.0),
+    size_tolerance: float = Form(0.10),
+    num_clusters: int = Form(0),
+    morph_ksize: int = Form(3),
+    min_area: int = Form(100),
+    min_circularity: float = Form(0.78),
+    peak_ratio: float = Form(0.45),
+):
+    """Xuất tệp ZIP chứa ảnh phân loại, bản đồ Watershed, báo cáo CSV và thư mục PNG từng loại xu."""
+    source = decode_image(await file.read())
+    img = maybe_downscale(source)
+    source_scale = source.shape[1] / img.shape[1]
+
+    seg = segment_coins_pipeline(
+        img,
+        method=seg_method,
+        morph_ksize=morph_ksize,
+        min_area=min_area,
+        min_circularity=min_circularity,
+        peak_ratio=peak_ratio,
+    )
+    cls_res = classify_and_annotate_coins(
+        img,
+        seg,
+        source_scale=source_scale,
+        classify_mode=classify_mode,
+        currency_preset=currency_preset,
+        custom_catalog_json=custom_catalog,
+        scale_mode=scale_mode,
+        ref_coin_id=ref_coin_id,
+        ref_diameter_mm=ref_diameter_mm,
+        manual_mm_per_px=manual_mm_per_px,
+        size_tolerance=size_tolerance,
+        num_clusters=num_clusters,
+    )
+
+    zip_bytes = build_coins_zip_archive(
+        annotated_bgr=cls_res["annotated"],
+        separated_mask=seg["separated"],
+        distance_heatmap=seg["distance_heatmap"],
+        coins=cls_res["coins"],
+        classes=cls_res["classes"],
+        summary=cls_res["summary"],
+    )
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="ket_qua_phan_loai_dong_xu.zip"'},
+    )
+
+
+# ==============================================================================
 # SERVE TRANG CHỦ & MAIN ENTRYPOINT
 # ==============================================================================
 @app.get("/")
 async def serve_index():
-    return FileResponse("templates/index.html")
+    return FileResponse(os.path.join(TEMPLATES_DIR, "index.html"))
 
 
 if __name__ == "__main__":
     import uvicorn
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "8000"))
     print("\n" + "=" * 60)
-    print("🚀 Ứng dụng Chỉnh sửa Ảnh & DSP đang chạy tại: http://127.0.0.1:8000")
+    print(f"🚀 Ứng dụng Chỉnh sửa Ảnh & DSP đang chạy tại: http://{host}:{port}")
     print("=" * 60 + "\n")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host=host, port=port)
