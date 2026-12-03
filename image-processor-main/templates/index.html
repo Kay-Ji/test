@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSP Image Studio - Trình Chỉnh Sửa & Xử Lý Ảnh Kỹ Thuật Số</title>
+  <link rel="stylesheet" href="/static/style.css?v=4" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body class="dark-theme">
+
+  <!-- TOP APP BAR -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="logo-icon">🖼️</div>
+      <div>
+        <h1>DSP Image Studio</h1>
+        <p class="subtitle">Trình Xử Lý & Chỉnh Sửa Ảnh Kỹ Thuật Số (OpenCV & FFT)</p>
+      </div>
+    </div>
+
+    <!-- QUICK ACTIONS TOOLBAR -->
+    <div class="top-toolbar">
+      <label class="btn btn-primary file-btn" title="Tải ảnh từ máy tính hoặc kéo thả ảnh vào đây">
+        📁 Tải ảnh lên
+        <input type="file" id="fileInput" accept="image/*" hidden />
+      </label>
+
+      <div class="dropdown">
+        <button class="btn btn-secondary" id="sampleBtn">🖼️ Ảnh mẫu ▾</button>
+        <div class="dropdown-menu" id="sampleMenu">
+          <a href="#" data-sample="/static/samples/sample_geometric.png">🎨 1. Đồ họa & Màu sắc</a>
+          <a href="#" data-sample="/static/samples/sample_document.png">📄 2. Tài liệu nghiêng (Auto-rotate)</a>
+          <a href="#" data-sample="/static/samples/sample_objects.png">🎯 3. Phân đoạn vật thể (Segmentation)</a>
+          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-roi.png">Xu lớn–nhỏ đặt rời</a>
+          <a href="#" data-sample="/static/samples/kich-thuoc/lon-nho-cham.png">Xu lớn–nhỏ chạm mép</a>
+        </div>
+      </div>
+
+      <button id="btnApply" class="btn btn-accent" title="Dùng ảnh kết quả làm ảnh đang sửa để tiếp tục áp dụng các bước khác" disabled>
+        🔄 Tiếp tục sửa kết quả này
+      </button>
+
+      <button id="btnUndo" class="btn btn-icon" title="Hoàn tác (Undo)" disabled>↩️</button>
+      <button id="btnRedo" class="btn btn-icon" title="Làm lại (Redo)" disabled>↪️</button>
+      <button id="btnReset" class="btn btn-danger-soft" title="Đặt lại về ảnh gốc ban đầu" disabled>♻️ Đặt lại</button>
+
+      <!-- DOWNLOAD DROPDOWN -->
+      <div class="dropdown">
+        <button id="downloadBtn" class="btn btn-success" disabled>⬇ Tải ảnh về ▾</button>
+        <div class="dropdown-menu" id="downloadMenu">
+          <a href="#" data-format="png">Tải định dạng PNG (Chất lượng gốc/Trong suốt)</a>
+          <a href="#" data-format="jpeg">Tải định dạng JPG (Nén chất lượng cao)</a>
+          <a href="#" data-format="webp">Tải định dạng WEBP</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN APP CONTAINER -->
+  <div class="app-layout">
+
+    <!-- LEFT: WORKSPACE & CANVAS -->
+    <main class="workspace-area">
+
+      <!-- TOOLBAR: VIEW CONTROLS & METADATA -->
+      <div class="workspace-toolbar">
+        <div class="view-mode-group">
+          <button class="view-btn active" data-view="side">⚡ Song song (Trước / Sau)</button>
+          <button class="view-btn" data-view="split">↔️ So sánh trượt</button>
+          <button class="view-btn" data-view="result">👁️ Chỉ xem kết quả</button>
+          <button class="view-btn" data-view="original">⏪ Xem ảnh gốc</button>
+        </div>
+
+        <div id="imageInfoBadge" class="info-badge" style="display:none;">
+          <span id="infoDims">0 × 0 px</span>
+          <span class="dot">•</span>
+          <span id="infoRatio">1:1</span>
+          <span class="dot">•</span>
+          <span id="infoBrightness">Độ sáng: --</span>
+        </div>
+      </div>
+
+      <!-- DROPZONE & CANVAS CONTAINER -->
+      <div class="canvas-viewport" id="viewport">
+        <!-- DRAG & DROP WELCOME OVERLAY -->
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">📤</div>
+          <h2>Kéo & thả ảnh vào đây</h2>
+          <p>hoặc nhấn <b>Tải ảnh lên</b>, dán ảnh từ clipboard (<b>Ctrl + V</b>), hoặc thử ngay với <b>Ảnh mẫu</b>.</p>
+          <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">Chọn tệp từ máy tính</button>
+        </div>
+
+        <!-- VIEW 1: SIDE BY SIDE -->
+        <div class="preview-grid" id="viewSide" style="display:none;">
+          <div class="preview-panel">
+            <div class="panel-header">
+              <span class="tag">Ảnh đầu vào</span>
+            </div>
+            <div class="img-wrapper">
+              <img id="origImg" alt="Original Image" />
+            </div>
+          </div>
+
+          <div class="preview-panel">
+            <div class="panel-header">
+              <span class="tag tag-accent">Ảnh kết quả</span>
+              <span id="procStatus" class="status-indicator"></span>
+            </div>
+            <div class="img-wrapper">
+              <img id="procImg" alt="Processed Image" />
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 2: SPLIT COMPARISON SLIDER -->
+        <div class="split-view-container" id="viewSplit" style="display:none;">
+          <div class="split-wrapper" id="splitWrapper">
+            <img id="splitOrigImg" alt="Before" class="split-img split-before" />
+            <div class="split-after-container" id="splitAfterBox">
+              <img id="splitProcImg" alt="After" class="split-img split-after" />
+            </div>
+            <div class="split-divider" id="splitDivider">
+              <div class="split-handle">◀ ▶</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 3: SINGLE RESULT / ORIGINAL -->
+        <div class="single-view-container" id="viewSingle" style="display:none;">
+          <img id="singleImg" alt="Current View Image" />
+        </div>
+      </div>
+
+      <!-- HISTOGRAM DRAWER / CARD -->
+      <section class="histogram-card" id="histCard" style="display:none;">
+        <div class="hist-header">
+          <h3>📊 Lược đồ độ sáng & màu sắc (Histogram)</h3>
+          <div class="hist-tabs">
+            <button class="hist-tab active" data-channel="gray">Mức xám</button>
+            <button class="hist-tab" data-channel="all">Tổng hợp RGB</button>
+            <button class="hist-tab" data-channel="r">Đỏ (R)</button>
+            <button class="hist-tab" data-channel="g">Lục (G)</button>
+            <button class="hist-tab" data-channel="b">Lam (B)</button>
+          </div>
+        </div>
+        <div class="hist-canvas-wrap">
+          <canvas id="histCanvas" width="512" height="120"></canvas>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- RIGHT: CONTROL PANELS & TABS -->
+    <aside class="sidebar-controls">
+
+      <!-- TAB BUTTONS -->
+      <nav class="tool-tabs">
+        <button class="tool-tab active" data-tab="enhance">🌟 Tăng cường</button>
+        <button class="tool-tab" data-tab="filter">🎨 Bộ lọc & FFT</button>
+        <button class="tool-tab" data-tab="transform">✂️ Hình học</button>
+        <button class="tool-tab" data-tab="segment">🎯 Phân đoạn</button>
+      </nav>
+
+      <!-- ================= TAB 1: TĂNG CƯỜNG CHẤT LƯỢNG ================= -->
+      <section class="tool-panel active" id="tab-enhance">
+        <div class="panel-scroll">
+          <div class="group-title">Ánh sáng & Tương phản</div>
+          
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Độ sáng</span><b id="v-enh-bri">0</b></div>
+            <input type="range" id="enh-brightness" min="-100" max="100" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Độ tương phản</span><b id="v-enh-con">1.0</b></div>
+            <input type="range" id="enh-contrast" min="0.1" max="3.0" step="0.05" value="1.0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Hệ số Gamma (γ)</span><b id="v-enh-gam">1.0</b></div>
+            <input type="range" id="enh-gamma" min="0.1" max="3.0" step="0.05" value="1.0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Tương phản cục bộ (CLAHE)</span><b id="v-enh-clahe">0.0</b></div>
+            <input type="range" id="enh-clahe" min="0" max="5" step="0.2" value="0" />
+          </label>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="enh-histeq" />
+            <span>Cân bằng lược đồ xám toàn cục (Hist Equalization)</span>
+          </label>
+
+          <div class="group-title">Màu sắc & Cân bằng trắng</div>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Độ bão hòa (Saturation)</span><b id="v-enh-sat">1.0</b></div>
+            <input type="range" id="enh-saturation" min="0.0" max="2.5" step="0.05" value="1.0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Dịch chuyển sắc độ (Hue)</span><b id="v-enh-hue">0°</b></div>
+            <input type="range" id="enh-hue" min="-180" max="180" step="2" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Nhiệt độ màu (Ấm / Lạnh)</span><b id="v-enh-temp">0</b></div>
+            <input type="range" id="enh-temp" min="-80" max="80" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Sắc thái (Tint Lục / Tím)</span><b id="v-enh-tint">0</b></div>
+            <input type="range" id="enh-tint" min="-80" max="80" value="0" />
+          </label>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="enh-autowb" />
+            <span>Tự động cân bằng trắng (Gray-World)</span>
+          </label>
+
+          <div class="group-title">Khử nhiễu & Độ sắc nét</div>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Khử nhiễu (Denoising)</span><b id="v-enh-denoise">0</b></div>
+            <input type="range" id="enh-denoise" min="0" max="30" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Làm sắc nét (Unsharp Mask)</span><b id="v-enh-sharp">0.0</b></div>
+            <input type="range" id="enh-sharpen" min="0" max="3" step="0.1" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Phóng to độ phân giải (Upscale)</span><b id="v-enh-up">1x</b></div>
+            <input type="range" id="enh-upscale" min="1" max="4" step="1" value="1" />
+          </label>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="enh-hdr" />
+            <span>Tăng cường chi tiết nổi khối (HDR Effect)</span>
+          </label>
+        </div>
+
+        <div class="panel-footer live-footer">
+          <button id="btnResetEnhance" class="btn btn-secondary" title="Đưa tất cả thanh trượt về giá trị mặc định">♻️ Đặt lại thanh trượt</button>
+          <button id="btnRunEnhance" class="btn btn-primary" style="display:none;">Áp dụng Tăng Cường</button>
+          <div class="live-indicator">
+            <span class="live-dot"></span>
+            <span>Tự động thay đổi khi kéo thanh trượt</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 2: BỘ LỌC KHÔNG GIAN & MIỀN TẦN SỐ FFT ================= -->
+      <section class="tool-panel" id="tab-filter">
+        <div class="panel-scroll">
+          <div class="group-title">Chọn loại bộ lọc</div>
+
+          <div class="filter-category-select">
+            <select id="filterCategory" class="form-select">
+              <optgroup label="Bộ lọc làm mịn (Smoothing)">
+                <option value="gaussian">Gaussian Blur (Làm mờ Gauss)</option>
+                <option value="median">Median Filter (Lọc trung vị - khử nhiễu muối tiêu)</option>
+                <option value="box">Box Blur (Lọc trung bình ô)</option>
+                <option value="bilateral">Bilateral Filter (Làm mịn giữ cạnh)</option>
+              </optgroup>
+              <optgroup label="Bộ lọc tách biên (Edge Detection)">
+                <option value="canny">Canny Edge Detection (Tách biên Canny)</option>
+                <option value="sobel_mag">Sobel Gradient (Biên độ Sobel)</option>
+                <option value="sobel_x">Sobel X (Biên ngang)</option>
+                <option value="sobel_y">Sobel Y (Biên dọc)</option>
+                <option value="laplacian">Laplacian Filter (Đạo hàm bậc hai)</option>
+              </optgroup>
+              <optgroup label="Hiệu ứng nghệ thuật & Biến đổi màu">
+                <option value="emboss">Emboss (Chạm nổi 3D)</option>
+                <option value="pencil_sketch">Pencil Sketch (Phác thảo chì đen trắng)</option>
+                <option value="pencil_color">Color Sketch (Phác thảo chì màu)</option>
+                <option value="cartoon">Cartoon Effect (Phong cách hoạt hình)</option>
+                <option value="sepia">Vintage Sepia (Cổ điển)</option>
+                <option value="grayscale">Grayscale (Ảnh mức xám)</option>
+                <option value="negative">Negative / Invert (Âm bản đảo màu)</option>
+                <option value="binary_threshold">Binary Threshold (Phân ngưỡng nhị phân)</option>
+              </optgroup>
+              <optgroup label="Miền tần số (2D FFT / Fourier Transform)">
+                <option value="fft_spectrum">Phổ biên độ 2D Fourier (2D FFT Spectrum)</option>
+                <option value="fft_gaussian_low">Gaussian Low-pass Filter (Thông thấp Gauss)</option>
+                <option value="fft_ideal_low">Ideal Low-pass Filter (Thông thấp lý tưởng)</option>
+                <option value="fft_butterworth_low">Butterworth Low-pass Filter (Thông thấp Butterworth)</option>
+                <option value="fft_gaussian_high">Gaussian High-pass Filter (Thông cao Gauss - giữ biên)</option>
+                <option value="fft_ideal_high">Ideal High-pass Filter (Thông cao lý tưởng)</option>
+                <option value="fft_butterworth_high">Butterworth High-pass Filter (Thông cao Butterworth)</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <!-- DYNAMIC PARAMETERS FOR FILTERS -->
+          <div id="filterParamsBox" class="filter-dynamic-params">
+            <!-- Kernel Size -->
+            <label class="ctrl-row" id="row-ksize">
+              <div class="ctrl-header"><span>Kích thước cửa sổ (k×k)</span><b id="v-flt-ksize">5</b></div>
+              <input type="range" id="flt-ksize" min="3" max="25" step="2" value="5" />
+            </label>
+
+            <!-- Sigma -->
+            <label class="ctrl-row" id="row-sigma">
+              <div class="ctrl-header"><span>Độ lệch chuẩn (Sigma σ)</span><b id="v-flt-sigma">1.5</b></div>
+              <input type="range" id="flt-sigma" min="0.5" max="10.0" step="0.5" value="1.5" />
+            </label>
+
+            <!-- Canny Thresh 1 & 2 -->
+            <div id="row-canny" style="display:none;">
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Ngưỡng thấp Canny</span><b id="v-canny-th1">50</b></div>
+                <input type="range" id="flt-canny-th1" min="10" max="200" value="50" />
+              </label>
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Ngưỡng cao Canny</span><b id="v-canny-th2">150</b></div>
+                <input type="range" id="flt-canny-th2" min="50" max="255" value="150" />
+              </label>
+            </div>
+
+            <!-- Binary Thresh -->
+            <div id="row-binary-th" style="display:none;">
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Ngưỡng phân tách (Threshold)</span><b id="v-flt-binth">127</b></div>
+                <input type="range" id="flt-binth" min="0" max="255" value="127" />
+              </label>
+            </div>
+
+            <!-- FFT Cutoff & Order -->
+            <div id="row-fft-params" style="display:none;">
+              <label class="ctrl-row">
+                <div class="ctrl-header"><span>Tần số cắt bán kính (D₀)</span><b id="v-fft-cutoff">40</b></div>
+                <input type="range" id="flt-fft-cutoff" min="5" max="200" step="5" value="40" />
+              </label>
+              <label class="ctrl-row" id="row-butter-order">
+                <div class="ctrl-header"><span>Bậc bộ lọc Butterworth (n)</span><b id="v-fft-order">2</b></div>
+                <input type="range" id="flt-fft-order" min="1" max="5" step="1" value="2" />
+              </label>
+            </div>
+          </div>
+
+          <!-- FFT SPECTRUM PREVIEW BOX -->
+          <div id="fftSpectrumContainer" class="spectrum-box" style="display:none;">
+            <h4>Phổ biên độ Fourier 2D (|F(u,v)|)</h4>
+            <img id="spectrumImg" alt="2D FFT Spectrum" />
+          </div>
+
+        </div>
+
+        <div class="panel-footer">
+          <button id="btnRunFilter" class="btn btn-primary">Áp dụng Bộ Lọc</button>
+        </div>
+      </section>
+
+      <!-- ================= TAB 3: HÌNH HỌC & CẮT GHÉP ================= -->
+      <section class="tool-panel" id="tab-transform">
+        <div class="panel-scroll">
+          <div class="group-title">Nắn thẳng & Xoay ảnh</div>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="trans-autorotate" />
+            <span>Tự động phát hiện và nắn thẳng góc nghiêng</span>
+          </label>
+          <div id="autoRotateResult" class="sub-info"></div>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Xoay góc tùy ý (độ)</span><b id="v-trans-rot">0°</b></div>
+            <input type="range" id="trans-rot" min="-180" max="180" value="0" />
+          </label>
+
+          <div class="quick-btn-row">
+            <button class="btn btn-secondary" id="btnRot90CW">↻ 90° Phải</button>
+            <button class="btn btn-secondary" id="btnRot90CCW">↺ 90° Trái</button>
+            <button class="btn btn-secondary" id="btnRot180">↕ 180°</button>
+          </div>
+
+          <div class="group-title">Lật & Dịch chuyển</div>
+
+          <div class="quick-btn-row">
+            <label class="checkbox-btn">
+              <input type="checkbox" id="trans-fliph" />
+              <span>↔ Lật ngang</span>
+            </label>
+            <label class="checkbox-btn">
+              <input type="checkbox" id="trans-flipv" />
+              <span>↕ Lật dọc</span>
+            </label>
+          </div>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Dịch ngang (X px)</span><b id="v-trans-tx">0</b></div>
+            <input type="range" id="trans-tx" min="-300" max="300" value="0" />
+          </label>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Dịch dọc (Y px)</span><b id="v-trans-ty">0</b></div>
+            <input type="range" id="trans-ty" min="-300" max="300" value="0" />
+          </label>
+
+          <div class="group-title">Biến dạng xiên (Shear)</div>
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Kéo xiên ngang (Shear X)</span><b id="v-trans-shx">0.0</b></div>
+            <input type="range" id="trans-shx" min="-0.5" max="0.5" step="0.05" value="0" />
+          </label>
+
+          <div class="group-title">Cắt xén (Crop) & Thu phóng (Resize)</div>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="trans-autocrop" />
+            <span>Tự động cắt bỏ viền trắng/đen thừa (Auto-Crop)</span>
+          </label>
+
+          <div class="crop-inputs-grid">
+            <label><span>Tọa độ X</span><input type="number" id="cropX" min="0" value="0" class="input-num" /></label>
+            <label><span>Tọa độ Y</span><input type="number" id="cropY" min="0" value="0" class="input-num" /></label>
+            <label><span>Chiều rộng W</span><input type="number" id="cropW" min="0" value="0" class="input-num" /></label>
+            <label><span>Chiều cao H</span><input type="number" id="cropH" min="0" value="0" class="input-num" /></label>
+          </div>
+
+          <div class="group-title">Thay đổi kích thước (Resize)</div>
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Tỉ lệ thu phóng (%)</span><b id="v-trans-scale">100%</b></div>
+            <input type="range" id="trans-scale" min="10" max="200" step="5" value="100" />
+          </label>
+
+        </div>
+
+        <div class="panel-footer">
+          <button id="btnResetTransform" class="btn btn-secondary">Đặt lại</button>
+          <button id="btnRunTransform" class="btn btn-primary">Áp dụng Hình Học</button>
+        </div>
+      </section>
+
+      <!-- ================= TAB 4: PHÂN ĐOẠN & TÁCH NỀN ================= -->
+      <section class="tool-panel" id="tab-segment">
+        <div class="panel-scroll">
+          <div class="group-title">Chế độ phân đoạn (Segmentation Mode)</div>
+
+          <select id="segMode" class="form-select">
+            <option value="adaptive_gaussian">Ngưỡng thích nghi Gaussian (Adaptive Gaussian)</option>
+            <option value="coins_touching">Đếm xu chạm mép (Hough + watershed)</option>
+            <option value="coins">Đếm đồng xu rời (nền trơn, tự nhận màu nền)</option>
+            <option value="adaptive_mean">Ngưỡng thích nghi Trung bình (Adaptive Mean)</option>
+            <option value="otsu">Ngưỡng tự động toàn cục (Otsu Threshold)</option>
+            <option value="color_range">Tách theo dải màu sắc (HSV Color Range)</option>
+          </select>
+
+          <!-- ADAPTIVE PARAMETERS -->
+          <div id="segAdaptiveParams">
+            <label class="ctrl-row">
+              <div class="ctrl-header"><span>Block Size</span><b id="v-seg-bs">31</b></div>
+              <input type="range" id="seg-bs" min="3" max="99" step="2" value="31" />
+            </label>
+
+            <label class="ctrl-row">
+              <div class="ctrl-header"><span>Hằng số C</span><b id="v-seg-C">5</b></div>
+              <input type="range" id="seg-C" min="-20" max="30" value="5" />
+            </label>
+          </div>
+
+          <!-- HSV COLOR RANGE PARAMETERS -->
+          <div id="segColorParams" style="display:none;">
+            <div class="color-preset-row">
+              <button class="btn btn-secondary btn-chip" data-hsv="35,85,60,255,60,255">Màu Xanh lá</button>
+              <button class="btn btn-secondary btn-chip" data-hsv="100,140,60,255,60,255">Màu Xanh dương</button>
+              <button class="btn btn-secondary btn-chip" data-hsv="0,15,80,255,80,255">Màu Đỏ/Cam</button>
+              <button class="btn btn-secondary btn-chip" data-hsv="20,35,80,255,80,255">Màu Vàng</button>
+            </div>
+            <label class="ctrl-row">
+              <div class="ctrl-header"><span>Dải Sắc độ Hue (Min - Max)</span><b id="v-seg-hue">0 - 180</b></div>
+              <div class="range-dual">
+                <input type="range" id="seg-hmin" min="0" max="180" value="0" />
+                <input type="range" id="seg-hmax" min="0" max="180" value="180" />
+              </div>
+            </label>
+            <label class="ctrl-row">
+              <div class="ctrl-header"><span>Độ bão hòa Saturation (Min)</span><b id="v-seg-smin">60</b></div>
+              <input type="range" id="seg-smin" min="0" max="255" value="60" />
+            </label>
+          </div>
+
+          <div class="group-title">Hình thái học (Morphology)</div>
+
+          <div class="ctrl-row-flex">
+            <select id="segMorphOp" class="form-select" style="flex:1;">
+              <option value="open">Phép Mở (Open: khử chấm nhiễu nhỏ)</option>
+              <option value="close">Phép Đóng (Close: lấp đầy lỗ hổng)</option>
+              <option value="dilate">Phép Giãn (Dilate: làm dày biên)</option>
+              <option value="erode">Phép Co (Erode: làm mỏng biên)</option>
+              <option value="none">Không dùng morphology</option>
+            </select>
+            <select id="segMorphKsize" class="form-select" style="width:90px;">
+              <option value="3">3×3</option>
+              <option value="5">5×5</option>
+              <option value="7">7×7</option>
+            </select>
+          </div>
+
+          <label class="checkbox-label" style="margin-top:10px;">
+            <input type="checkbox" id="seg-invert" checked />
+            <span>Đảo ngược mặt nạ (Invert Mask)</span>
+          </label>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="seg-remove-bg" />
+            <span><b>Xóa phông nền (Tạo ảnh trong suốt PNG)</b></span>
+          </label>
+
+          <div class="group-title">Lọc kích thước vật thể</div>
+
+          <label class="ctrl-row">
+            <div class="ctrl-header"><span>Diện tích tối thiểu (px²)</span><b id="v-seg-minarea">100</b></div>
+            <input type="range" id="seg-minarea" min="0" max="10000" step="50" value="100" />
+          </label>
+
+          <!-- SEGMENTATION RESULTS PREVIEWS -->
+          <div class="seg-dual-preview">
+            <div class="seg-box" id="segOriginalBox" hidden><h4>Ảnh gốc</h4><img id="segOriginalImg" alt="Ảnh đầu vào" /></div>
+            <div class="seg-box" id="segForegroundBox" hidden><h4>Mặt nạ từ đường tròn sau lọc</h4><img id="segForegroundImg" alt="Mặt nạ trước khi tách xu" /></div>
+            <div class="seg-box" id="segCoreBox" hidden><h4>Vùng lõi dùng để tách xu</h4><img id="segCoreImg" alt="Vùng lõi màu trắng" /></div>
+            <div class="seg-box">
+              <h4>Mặt nạ nhị phân (Binary)</h4>
+              <img id="segBinaryImg" alt="Binary Mask" />
+            </div>
+            <div class="seg-box">
+              <h4>Ảnh đánh dấu đối tượng</h4>
+              <img id="segAnnotatedImg" alt="Annotated Contours" />
+            </div>
+          </div>
+
+          <div class="objects-header">
+            <h4 id="segCountLabel">Danh sách đối tượng phát hiện</h4>
+          </div>
+
+          <section id="coinSizes" hidden>
+            <h4>Kích thước xu trên ảnh gốc</h4>
+            <label>Đồng chuẩn <select id="referenceCoin"></select></label>
+            <label>Đường kính thật (mm) <input id="referenceMm" type="number" min="0" step="any"></label>
+            <p>Đo mm khi ảnh chụp từ trên xuống và các đồng xu nằm trên cùng mặt phẳng.</p>
+            <p id="sizeGroups"></p>
+          </section>
+          <div id="objectsGallery" class="objects-grid"></div>
+
+        </div>
+
+        <div class="panel-footer">
+          <button id="btnRunSegment" class="btn btn-primary">Thực hiện Phân Đoạn</button>
+        </div>
+      </section>
+
+    </aside>
+
+  </div>
+
+  <script src="/static/app.js?v=7"></script>
+</body>
+</html>
