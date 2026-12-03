@@ -1,10 +1,25 @@
 # 🖼️ DSP Image Studio - Trình Chỉnh Sửa & Xử Lý Ảnh Kỹ Thuật Số
 
-## Đếm và tách đồng xu
+## 🪙 Tách, Đếm và Phân loại Đồng xu (Xử lý ảnh cổ điển)
 
-Trong tab Phân đoạn, chọn **Đếm đồng xu rời**, tải ảnh chụp từ trên xuống rồi bấm **Thực hiện Phân Đoạn**. Ảnh nên có nền trơn và các đồng xu cách nhau. Kết quả gồm ảnh đánh số và nút tải PNG riêng cho từng vật được nhận diện.
+Chuyển sang tab **🪙 Đồng xu** (hoặc chọn nhanh một ảnh trong menu **🖼️ Ảnh mẫu**) để thực hiện trọn vẹn bài toán **Tách – Đếm – Phân loại – Tính tổng mệnh giá**:
 
-Chế độ này lọc trung vị, phân ngưỡng Otsu rồi dùng màu chiếm đa số ở viền ảnh để xác định nền. Sau khi lọc theo diện tích, chương trình giữ các vùng gần tròn dựa trên độ tròn và tỷ lệ hai cạnh của khung bao. Vật tròn khác cũng có thể được đếm là xu.
+1. **Ba luồng thuật toán Tách đồng xu (Classical DSP Pipelines)**:
+   - **Hough đa tỉ lệ + Distance Transform + Watershed** *(Khuyên dùng)*: Cân bằng tương phản cục bộ `CLAHE`, phát hiện vành tròn đa tỉ lệ trên cả kênh độ sáng lẫn sắc độ màu (`Chroma`), tạo bản đồ khoảng cách Euclid (`cv2.distanceTransform`) và hạt giống lõi để tách rời các đồng xu chạm mép bằng `cv2.watershed` ngay cả dưới bóng đổ nặng.
+   - **Khử nền ánh sáng + Ngưỡng Otsu + Distance Transform + Watershed**: Chuẩn hóa độ lệch nền, phân ngưỡng tự động Otsu, lấp lỗ hình thái học bên trong mặt xu, tìm cực đại cục bộ trên bản đồ khoảng cách và phân vùng Watershed.
+   - **Lọc trung vị + Ngưỡng Otsu + Hình thái học**: Nhanh gọn cho ảnh các đồng xu đặt rời trên nền trơn.
+   - **Đo đường kính dưới mức pixel (Sub-pixel Radial Gradient Rim Refinement)**: Trích xuất biên độ gradient hướng tâm trong hệ tọa độ cực và lọc theo phân vị góc để đo chính xác đường kính ngay cả khi cạnh xu tiếp xúc với xu khác.
+
+2. **Phân tích Chất liệu Kim loại Kháng Bóng Đổ (CIELAB & HSV)**:
+   - Kết hợp độ bão hòa/sắc độ bất biến bóng đổ (`HSV`) và không gian màu cảm nhận `CIELAB` trên vùng đĩa trong của xu để phân biệt: **Kim loại Bạc**, **Đồng vàng (Brass)**, **Đồng đỏ (Copper)**, **Lưỡng kim (Bi-metallic — so sánh lõi trong & vành ngoài)**, hoặc **Ảnh mức xám**.
+
+3. **Hai chế độ Phân loại Linh hoạt (Hybrid Classification)**:
+   - **Tự động phân cụm (Không cần biết trước mệnh giá)**: Phân nhóm 1D theo kích thước (K-Means 1D / Dung sai đường kính) kết hợp màu kim loại (`Xu nhỏ`, `Xu vừa`, `Xu lớn` × chất liệu).
+   - **Quy đổi Mệnh giá & Tính Tổng tiền**: Tích hợp sẵn danh mục **Tiền xu Việt Nam (VNĐ: 200đ, 500đ, 1.000đ, 2.000đ, 5.000đ)**, **Hoa Kỳ (USD)**, **Châu Âu (EUR)** và **Bảng mệnh giá tùy chỉnh**. Hỗ trợ cả **Tự động khớp tỉ lệ tối ưu (`mm/px`)** lẫn **Hiệu chuẩn theo Đồng chuẩn / Thủ công**.
+
+4. **Trực quan hóa & Xuất báo cáo**:
+   - Xem trực tiếp 4 bước xử lý DSP trung gian (*CLAHE*, *Mặt nạ tiền cảnh*, *Heatmap Distance Transform & Hạt giống*, *Ảnh đánh nhãn màu phân loại*).
+   - Tải trọn bộ gói **`.zip`** gồm ảnh kết quả, bản đồ Watershed, bảng thống kê **CSV (hỗ trợ tiếng Việt Excel)** và các thư mục ảnh PNG nền trong suốt đã chia sẵn theo từng loại đồng xu.
 
 
 Ứng dụng web xử lý và chỉnh sửa ảnh số hoàn chỉnh (Digital Image Processing & DSP Studio) được xây dựng trên nền tảng **FastAPI**, **OpenCV**, **NumPy**, cùng giao diện web hiện đại (Dark Theme) tối ưu cho việc thực hành và ứng dụng các thuật toán xử lý ảnh kinh điển và nâng cao.

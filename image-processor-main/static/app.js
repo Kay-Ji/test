@@ -257,46 +257,67 @@ document.querySelectorAll('[data-sample]').forEach(link => {
   link.addEventListener('click', async (e) => {
     e.preventDefault();
     const url = link.dataset.sample;
+    const coinMode = link.dataset.coinMode || '';
+    const coinCurrency = link.dataset.coinCurrency || '';
     try {
       const res = await fetch(url);
       const blob = await res.blob();
-      loadImageFromFile(blob, link.textContent.trim());
+      await loadImageFromFile(blob);
+      if (coinMode) {
+        activateToolTab('coins');
+        const clsEl = document.getElementById('coinClassifyMode');
+        if (clsEl) {
+          clsEl.value = coinMode;
+          clsEl.dispatchEvent(new Event('change', { bubbles: false }));
+        }
+        if (coinCurrency) {
+          const curEl = document.getElementById('coinCurrencyPreset');
+          if (curEl) {
+            curEl.value = coinCurrency;
+            curEl.dispatchEvent(new Event('change', { bubbles: false }));
+          }
+        }
+        await runCoinAnalysis();
+      }
     } catch (err) {
       alert('Không tải được ảnh mẫu: ' + err.message);
     }
   });
 });
 
-async function loadImageFromFile(fileBlob) {
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    const dataURL = e.target.result;
-    state.originalURL = dataURL;
-    state.currentURL = dataURL;
-    state.processedURL = dataURL;
-    state.originalBlob = fileBlob;
-    state.currentBlob = fileBlob;
-    state.history = [];
-    state.redoStack = [];
+function loadImageFromFile(fileBlob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const dataURL = e.target.result;
+      state.originalURL = dataURL;
+      state.currentURL = dataURL;
+      state.processedURL = dataURL;
+      state.originalBlob = fileBlob;
+      state.currentBlob = fileBlob;
+      state.history = [];
+      state.redoStack = [];
 
-    // Cập nhật giao diện
-    emptyState.style.display = 'none';
-    histCard.style.display = 'block';
-    imageInfoBadge.style.display = 'inline-flex';
-    btnApply.disabled = false;
-    btnReset.disabled = false;
-    downloadBtn.disabled = false;
-    btnUndo.disabled = true;
-    btnRedo.disabled = true;
+      // Cập nhật giao diện
+      emptyState.style.display = 'none';
+      histCard.style.display = 'block';
+      imageInfoBadge.style.display = 'inline-flex';
+      btnApply.disabled = false;
+      btnReset.disabled = false;
+      downloadBtn.disabled = false;
+      btnUndo.disabled = true;
+      btnRedo.disabled = true;
 
-    updateImageViews(dataURL, dataURL);
-    setViewMode(state.activeView);
-    resetEnhanceSlidersSilent();
+      updateImageViews(dataURL, dataURL);
+      setViewMode(state.activeView);
+      resetEnhanceSlidersSilent();
 
-    // Lấy metadata và histogram ban đầu từ backend
-    await fetchImageInfo(fileBlob);
-  };
-  reader.readAsDataURL(fileBlob);
+      // Lấy metadata và histogram ban đầu từ backend
+      await fetchImageInfo(fileBlob);
+      resolve();
+    };
+    reader.readAsDataURL(fileBlob);
+  });
 }
 
 function updateImageViews(origSrc, procSrc) {
@@ -1042,3 +1063,442 @@ function drawHistogram() {
     drawChannelLine(data.b, '#3b82f6', 'rgba(59, 130, 246, 0.15)');
   }
 }
+
+// ================= TAB 5: COIN SEGMENTATION, COUNTING & CLASSIFICATION =================
+function activateToolTab(tabName) {
+  document.querySelectorAll('.tool-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tool-panel').forEach(p => {
+    p.classList.toggle('active', p.id === 'tab-' + tabName);
+  });
+}
+
+const btnJumpCoins = document.getElementById('btnJumpCoins');
+if (btnJumpCoins) {
+  btnJumpCoins.addEventListener('click', () => {
+    activateToolTab('coins');
+    if (state.currentURL) runCoinAnalysis();
+  });
+}
+
+// Bind coin parameter sliders
+bindSlider('coin-minarea', 'v-coin-minarea', ' px²');
+bindSlider('coin-mincirc', 'v-coin-mincirc');
+bindSlider('coin-peak', 'v-coin-peak');
+bindSlider('coin-tol', 'v-coin-tol', '%');
+
+const coinState = {
+  lastResult: null,
+  activeClassFilter: null,
+  customRows: [
+    { name: '200 đồng', value: 200, diameter_mm: 20.0, material: 'silver' },
+    { name: '500 đồng', value: 500, diameter_mm: 22.0, material: 'silver' },
+    { name: '1.000 đồng', value: 1000, diameter_mm: 19.0, material: 'gold' },
+    { name: '2.000 đồng', value: 2000, diameter_mm: 23.5, material: 'gold' },
+    { name: '5.000 đồng', value: 5000, diameter_mm: 25.5, material: 'gold' },
+  ],
+};
+
+const coinClassifyModeEl = document.getElementById('coinClassifyMode');
+const coinAutoClusterBox = document.getElementById('coinAutoClusterBox');
+const coinDenomBox = document.getElementById('coinDenomBox');
+const coinCurrencyPresetEl = document.getElementById('coinCurrencyPreset');
+const customCatalogEditor = document.getElementById('customCatalogEditor');
+const customCatalogRowsEl = document.getElementById('customCatalogRows');
+const coinScaleModeEl = document.getElementById('coinScaleMode');
+const coinRefScaleBox = document.getElementById('coinRefScaleBox');
+const coinManualScaleBox = document.getElementById('coinManualScaleBox');
+const coinRefSelect = document.getElementById('coinRefSelect');
+const coinRefMm = document.getElementById('coinRefMm');
+const coinManualMmPx = document.getElementById('coinManualMmPx');
+
+function syncCoinModePanels() {
+  if (!coinClassifyModeEl) return;
+  const mode = coinClassifyModeEl.value;
+  const isDenom = (mode === 'denomination');
+  const isAutoSize = (mode === 'auto_combined' || mode === 'auto_size');
+  if (coinAutoClusterBox) coinAutoClusterBox.style.display = isAutoSize ? 'block' : 'none';
+  if (coinDenomBox) coinDenomBox.style.display = isDenom ? 'block' : 'none';
+  if (customCatalogEditor && coinCurrencyPresetEl) {
+    customCatalogEditor.style.display = (isDenom && coinCurrencyPresetEl.value === 'CUSTOM') ? 'block' : 'none';
+  }
+}
+
+function syncCoinScalePanels() {
+  if (!coinScaleModeEl) return;
+  const sm = coinScaleModeEl.value;
+  if (coinRefScaleBox) coinRefScaleBox.style.display = (sm === 'reference') ? 'block' : 'none';
+  if (coinManualScaleBox) coinManualScaleBox.style.display = (sm === 'manual') ? 'block' : 'none';
+}
+
+function renderCustomCatalogRows() {
+  if (!customCatalogRowsEl) return;
+  customCatalogRowsEl.innerHTML = '';
+  coinState.customRows.forEach((row, idx) => {
+    const div = document.createElement('div');
+    div.className = 'custom-cat-row';
+    div.innerHTML = `
+      <input type="text" value="${row.name}" placeholder="Tên loại" data-field="name" data-idx="${idx}" />
+      <input type="number" step="any" value="${row.value}" placeholder="Giá trị" data-field="value" data-idx="${idx}" />
+      <input type="number" step="0.05" min="1" value="${row.diameter_mm}" placeholder="mm" data-field="diameter_mm" data-idx="${idx}" />
+      <select data-field="material" data-idx="${idx}">
+        <option value="any" ${row.material === 'any' ? 'selected' : ''}>Mọi màu</option>
+        <option value="silver" ${row.material === 'silver' ? 'selected' : ''}>Bạc</option>
+        <option value="gold" ${row.material === 'gold' ? 'selected' : ''}>Vàng đồng</option>
+        <option value="copper" ${row.material === 'copper' ? 'selected' : ''}>Đồng đỏ</option>
+        <option value="bimetallic" ${row.material === 'bimetallic' ? 'selected' : ''}>Lưỡng kim</option>
+      </select>
+      <button type="button" class="custom-cat-del" data-del="${idx}" title="Xóa dòng">×</button>
+    `;
+    customCatalogRowsEl.appendChild(div);
+  });
+
+  customCatalogRowsEl.querySelectorAll('input, select').forEach(inp => {
+    inp.addEventListener('change', (e) => {
+      const i = Number(e.target.dataset.idx);
+      const field = e.target.dataset.field;
+      if (field === 'value' || field === 'diameter_mm') {
+        coinState.customRows[i][field] = parseFloat(e.target.value) || 0;
+      } else {
+        coinState.customRows[i][field] = e.target.value;
+      }
+      if (coinState.lastResult) scheduleCoinReanalyze();
+    });
+  });
+
+  customCatalogRowsEl.querySelectorAll('[data-del]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.del);
+      if (coinState.customRows.length <= 1) return;
+      coinState.customRows.splice(i, 1);
+      renderCustomCatalogRows();
+      if (coinState.lastResult) scheduleCoinReanalyze();
+    });
+  });
+}
+
+const btnAddCustomDenom = document.getElementById('btnAddCustomDenom');
+if (btnAddCustomDenom) {
+  btnAddCustomDenom.addEventListener('click', () => {
+    coinState.customRows.push({ name: `Loại ${coinState.customRows.length + 1}`, value: 1000, diameter_mm: 21.0, material: 'any' });
+    renderCustomCatalogRows();
+  });
+}
+
+renderCustomCatalogRows();
+syncCoinModePanels();
+syncCoinScalePanels();
+
+let coinReanalyzeTimer = null;
+function scheduleCoinReanalyze(delay = 140) {
+  if (!state.currentURL) return;
+  if (coinReanalyzeTimer) clearTimeout(coinReanalyzeTimer);
+  coinReanalyzeTimer = setTimeout(() => {
+    runCoinAnalysis(false);
+  }, delay);
+}
+
+if (coinClassifyModeEl) {
+  coinClassifyModeEl.addEventListener('change', () => {
+    syncCoinModePanels();
+    if (coinState.lastResult) scheduleCoinReanalyze(40);
+  });
+}
+
+if (coinCurrencyPresetEl) {
+  coinCurrencyPresetEl.addEventListener('change', () => {
+    syncCoinModePanels();
+    if (coinState.lastResult) scheduleCoinReanalyze(40);
+  });
+}
+
+if (coinScaleModeEl) {
+  coinScaleModeEl.addEventListener('change', () => {
+    syncCoinScalePanels();
+    if (coinState.lastResult) scheduleCoinReanalyze(40);
+  });
+}
+
+['coinSegMethod', 'coinNumClusters', 'coinRefSelect', 'coin-remove-bg'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('change', () => {
+      if (coinState.lastResult) scheduleCoinReanalyze(40);
+    });
+  }
+});
+
+['coin-tol', 'coin-minarea', 'coin-mincirc', 'coin-peak', 'coinRefMm', 'coinManualMmPx'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('input', () => {
+      if (coinState.lastResult) scheduleCoinReanalyze(160);
+    });
+  }
+});
+
+// Quick reference mm preset chips
+document.querySelectorAll('[data-refmm]').forEach(chip => {
+  chip.addEventListener('click', () => {
+    if (coinRefMm) {
+      coinRefMm.value = chip.dataset.refmm;
+      if (coinState.lastResult) scheduleCoinReanalyze(40);
+    }
+  });
+});
+
+function buildCoinRequestParams() {
+  const tolPct = parseFloat(document.getElementById('coin-tol')?.value) || 10;
+  return {
+    seg_method: document.getElementById('coinSegMethod')?.value || 'hough_watershed',
+    classify_mode: coinClassifyModeEl?.value || 'auto_combined',
+    currency_preset: coinCurrencyPresetEl?.value || 'VND',
+    custom_catalog: JSON.stringify({ currency: 'CUSTOM', coins: coinState.customRows }),
+    scale_mode: coinScaleModeEl?.value || 'auto',
+    ref_coin_id: parseInt(coinRefSelect?.value || '0', 10) || 0,
+    ref_diameter_mm: parseFloat(coinRefMm?.value || '0') || 0,
+    manual_mm_per_px: parseFloat(coinManualMmPx?.value || '0') || 0,
+    size_tolerance: (tolPct / 100.0).toFixed(3),
+    num_clusters: parseInt(document.getElementById('coinNumClusters')?.value || '0', 10) || 0,
+    min_area: parseInt(document.getElementById('coin-minarea')?.value || '100', 10) || 100,
+    min_circularity: parseFloat(document.getElementById('coin-mincirc')?.value || '0.78') || 0.78,
+    peak_ratio: parseFloat(document.getElementById('coin-peak')?.value || '0.45') || 0.45,
+    remove_bg: document.getElementById('coin-remove-bg')?.checked ? 1 : 0,
+  };
+}
+
+async function runCoinAnalysis(useButtonSpinner = true) {
+  const btn = useButtonSpinner ? document.getElementById('btnRunCoinAnalyze') : null;
+  setProcStatus('🪙 Đang tách, đếm & phân loại xu...', 'loading');
+  const params = buildCoinRequestParams();
+  const data = await callAPI('/api/coins/analyze', params, btn);
+  if (!data) {
+    setProcStatus('⚠️ Lỗi phân tích xu', 'error');
+    return;
+  }
+
+  coinState.lastResult = data;
+  coinState.activeClassFilter = null;
+
+  // Cập nhật danh sách chọn đồng chuẩn giữ nguyên lựa chọn hiện tại nếu hợp lệ
+  if (coinRefSelect) {
+    const prevId = Number(coinRefSelect.value);
+    coinRefSelect.innerHTML = '';
+    if (!data.coins.length) {
+      coinRefSelect.add(new Option('-- Không có xu --', '0'));
+    } else {
+      data.coins.forEach(c => {
+        coinRefSelect.add(new Option(`#${c.id} (${c.diameter_px.toFixed(1)} px · ${c.material_label})`, String(c.id)));
+      });
+      if (data.coins.some(c => c.id === prevId)) {
+        coinRefSelect.value = String(prevId);
+      }
+    }
+  }
+
+  // Hiển thị khung kết quả
+  document.getElementById('coinResultsSection').style.display = 'block';
+  document.getElementById('kpiTotalCoins').textContent = data.summary.total_coins;
+  document.getElementById('kpiTotalClasses').textContent = data.summary.num_classes;
+
+  const moneyCard = document.getElementById('kpiMoneyCard');
+  if (data.summary.formatted_total_value) {
+    moneyCard.style.display = 'flex';
+    document.getElementById('kpiTotalMoney').textContent = data.summary.formatted_total_value;
+  } else {
+    moneyCard.style.display = 'none';
+  }
+
+  const scaleBadge = document.getElementById('coinScaleInfo');
+  scaleBadge.textContent = `📐 ${data.summary.scale_source}` +
+    (data.summary.total_coins > 0
+      ? ` • Đường kính: ${data.summary.min_diameter_px}–${data.summary.max_diameter_px} px`
+      : '');
+
+  const warnBox = document.getElementById('coinCalibWarning');
+  if (data.summary.calibration_warning) {
+    warnBox.style.display = 'block';
+    warnBox.textContent = '💡 ' + data.summary.calibration_warning;
+  } else {
+    warnBox.style.display = 'none';
+  }
+
+  // Cập nhật các bước xử lý ảnh trung gian
+  document.getElementById('coinStepPreImg').src = data.steps.preprocessed;
+  document.getElementById('coinStepFgImg').src = data.steps.foreground;
+  document.getElementById('coinStepDistImg').src = data.steps.distance_map;
+  document.getElementById('coinStepAnnImg').src = data.steps.annotated;
+
+  document.querySelectorAll('.coin-step-card').forEach(card => {
+    card.classList.toggle('active-step', card.dataset.step === 'annotated');
+  });
+
+  // Cập nhật màn hình xem chính & histogram
+  const showTrans = document.getElementById('coin-remove-bg')?.checked;
+  state.processedURL = showTrans ? data.steps.transparent : data.steps.annotated;
+  updateImageViews(state.currentURL, state.processedURL);
+
+  if (data.histogram) {
+    state.histogramData = data.histogram;
+    drawHistogram();
+  }
+
+  renderCoinClassBreakdown(data.classes);
+  renderCoinCardsGallery(data.coins);
+
+  setProcStatus(`✓ Đếm được ${data.count} đồng xu (${data.summary.num_classes} loại)`, 'success');
+}
+
+function renderCoinClassBreakdown(classes) {
+  const listEl = document.getElementById('coinClassList');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+
+  if (!classes || classes.length === 0) {
+    listEl.innerHTML = '<p style="font-size:12px; color:var(--text-dim);">Không tìm thấy đồng xu nào phù hợp. Hãy thử đổi thuật toán tách hoặc giảm ngưỡng độ tròn.</p>';
+    return;
+  }
+
+  classes.forEach(cls => {
+    const item = document.createElement('div');
+    item.className = 'coin-class-item' + (coinState.activeClassFilter === cls.class_id ? ' active-filter' : '');
+    const mmPart = cls.mean_diameter_mm ? ` (~${cls.mean_diameter_mm.toFixed(1)} mm)` : '';
+    const subMoney = cls.formatted_subtotal ? `<span class="coin-class-subtotal">${cls.formatted_subtotal}</span>` : `<span>${cls.percentage}%</span>`;
+
+    item.innerHTML = `
+      <div class="coin-class-top">
+        <div class="coin-class-title">
+          <span class="class-color-dot" style="background:${cls.color_hex};"></span>
+          <span>${cls.label}</span>
+        </div>
+        <span class="coin-class-count">${cls.count} xu</span>
+      </div>
+      <div class="coin-class-sub">
+        <span>Ø TB: ${cls.mean_diameter_px.toFixed(1)} px${mmPart} · ${cls.material_label}</span>
+        ${subMoney}
+      </div>
+      <div class="coin-bar-track">
+        <div class="coin-bar-fill" style="width:${cls.percentage}%; background:${cls.color_hex};"></div>
+      </div>
+    `;
+
+    item.addEventListener('click', () => {
+      if (coinState.activeClassFilter === cls.class_id) {
+        coinState.activeClassFilter = null;
+      } else {
+        coinState.activeClassFilter = cls.class_id;
+      }
+      renderCoinClassBreakdown(coinState.lastResult.classes);
+      renderCoinCardsGallery(coinState.lastResult.coins);
+    });
+
+    listEl.appendChild(item);
+  });
+}
+
+function renderCoinCardsGallery(coins) {
+  const grid = document.getElementById('coinGalleryGrid');
+  const title = document.getElementById('coinGalleryTitle');
+  const btnClear = document.getElementById('btnClearClassFilter');
+  if (!grid) return;
+
+  const filtered = coinState.activeClassFilter
+    ? coins.filter(c => c.class_id === coinState.activeClassFilter)
+    : coins;
+
+  if (btnClear) {
+    btnClear.style.display = coinState.activeClassFilter ? 'inline-flex' : 'none';
+  }
+  if (title) {
+    title.textContent = coinState.activeClassFilter
+      ? `Đang lọc nhóm (${filtered.length}/${coins.length} xu)`
+      : `Chi tiết từng đồng xu (${coins.length} xu)`;
+  }
+
+  grid.innerHTML = '';
+  filtered.forEach(c => {
+    const card = document.createElement('div');
+    card.className = 'coin-item-card';
+    card.style.borderColor = c.class_color + '66';
+    const mmTxt = c.diameter_mm ? ` · ${c.diameter_mm.toFixed(1)}mm` : '';
+    card.innerHTML = `
+      <span class="coin-item-badge" style="background:${c.class_color};">#${c.id} · ${c.class_label}</span>
+      <img src="${c.image}" alt="Xu #${c.id}" />
+      <div class="coin-item-meta">
+        <div>Ø ${c.diameter_px.toFixed(1)}px${mmTxt}</div>
+        <div>Độ tròn: ${c.circularity.toFixed(2)}</div>
+      </div>
+      <div class="coin-item-mat">
+        <span class="mat-swatch" style="background:${c.swatch_hex};"></span>
+        <span>${c.material_label}</span>
+      </div>
+      <a class="btn btn-secondary" style="width:100%; padding:2px 4px; font-size:10px;" download="xu_${c.id}.png" href="${c.image}">⬇ PNG lẻ</a>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+const btnClearClassFilter = document.getElementById('btnClearClassFilter');
+if (btnClearClassFilter) {
+  btnClearClassFilter.addEventListener('click', () => {
+    coinState.activeClassFilter = null;
+    if (coinState.lastResult) {
+      renderCoinClassBreakdown(coinState.lastResult.classes);
+      renderCoinCardsGallery(coinState.lastResult.coins);
+    }
+  });
+}
+
+// Click vào ô bước xử lý DSP để xem lớn trên khung chính
+document.querySelectorAll('.coin-step-card').forEach(card => {
+  card.addEventListener('click', () => {
+    if (!coinState.lastResult) return;
+    const stepKey = card.dataset.step;
+    const imgUrl = coinState.lastResult.steps[stepKey];
+    if (!imgUrl) return;
+    document.querySelectorAll('.coin-step-card').forEach(c => c.classList.remove('active-step'));
+    card.classList.add('active-step');
+    state.processedURL = imgUrl;
+    updateImageViews(state.currentURL, imgUrl);
+  });
+});
+
+document.getElementById('btnRunCoinAnalyze')?.addEventListener('click', () => {
+  runCoinAnalysis(true);
+});
+
+// Tải trọn bộ báo cáo ZIP (Ảnh đánh nhãn + Mặt nạ + CSV Excel + Thư mục từng loại xu)
+document.getElementById('btnExportCoinsZip')?.addEventListener('click', async (e) => {
+  if (!state.currentURL) return;
+  const btn = e.currentTarget;
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ Đang đóng gói...';
+  try {
+    const blob = state.currentBlob || dataURLtoBlob(state.currentURL);
+    const fd = new FormData();
+    fd.append('file', blob, 'coins.png');
+    const params = buildCoinRequestParams();
+    for (const [k, v] of Object.entries(params)) {
+      fd.append(k, v);
+    }
+    const res = await fetch('/api/coins/export-zip', { method: 'POST', body: fd });
+    if (!res.ok) {
+      alert('Không xuất được tệp ZIP: ' + (await res.text()));
+      return;
+    }
+    const zipBlob = await res.blob();
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `phan_loai_dong_xu_${Date.now()}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    alert('Lỗi xuất tệp ZIP: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
+  }
+});
